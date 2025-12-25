@@ -1,0 +1,76 @@
+name: Terraform Apply - Azure Function App (With Approval)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+
+    outputs:
+      tf_changes: ${{ steps.plan.outputs.changes }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.6.6
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Terraform Init
+        working-directory: iac
+        run: terraform init
+
+      - name: Terraform Plan (Detect Changes)
+        id: plan
+        working-directory: iac
+        run: |
+          terraform plan -detailed-exitcode -out=tfplan
+        continue-on-error: true
+
+      - name: Set Plan Result
+        id: result
+        run: |
+          if [ "${{ steps.plan.outcome }}" = "failure" ]; then
+            echo "changes=true" >> $GITHUB_OUTPUT
+          else
+            echo "changes=false" >> $GITHUB_OUTPUT
+          fi
+
+    outputs:
+      changes: ${{ steps.result.outputs.changes }}
+
+  apply:
+    name: Terraform Apply (Manual Approval)
+    needs: plan
+    if: needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-latest
+    environment: terraform-apply   
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Terraform Init
+        working-directory: iac
+        run: terraform init
+
+      - name: Terraform Apply
+        working-directory: iac
+        run: terraform apply -auto-approve
